@@ -99,20 +99,20 @@ let toastTimer
 let utterance
 let speechPlaying = false
 let selectedFile
-let voiceMode = load('voice', 'neural') === 'system' ? 'system' : 'neural'
+let voiceMode = load('voice', 'auto')
+if (!['auto', 'system', 'neural'].includes(voiceMode)) voiceMode = 'auto'
 let neuralSession
 let neuralFrame
-let downloadPercent = -1
 let readerPart
 let readerLines = []
 let activeLine = -1
 let installPrompt
-const neural = new NeuralVoice(percent => {
-  if (!neuralSession || !Number.isFinite(percent)) return
-  const step = Math.floor(percent / 5) * 5
-  if (step === downloadPercent) return
-  downloadPercent = step
-  playerError('Descargando la voz natural… ' + step + '%')
+const neural = new NeuralVoice(({ phase, progress }) => {
+  if (!neuralSession?.waiting) return
+  if (phase === 'download' && Number.isFinite(progress)) {
+    playerError('Descargando la voz natural… ' + Math.floor(progress) + '% · Solo la primera vez')
+  } else if (phase === 'initializing') playerError('Preparando la voz natural… La descarga ya terminó.')
+  else if (phase === 'synthesizing') playerError('Generando la narración…')
 })
 
 $('#speed').value = String(speed).replace(/^0\./, '.')
@@ -129,6 +129,7 @@ function notify(message) {
 
 function playerError(message = '') {
   const feedback = $('#player-error')
+  $('#voice-fallback').hidden = !message || !neuralSession?.waiting || !spanishVoice()
   if (feedback.textContent === message) return
   feedback.textContent = message
   feedback.hidden = !message
@@ -397,6 +398,7 @@ function stopSpeech() {
   neuralSession = undefined
   cancelAnimationFrame(neuralFrame)
   neural.stop()
+  neural.cancel()
   speechPlaying = false
   window.speechSynthesis?.cancel()
 }
@@ -466,12 +468,14 @@ function start() {
 }
 
 function spanishVoice() {
-  return window.speechSynthesis?.getVoices().filter(voice => voice.localService && /^es(?:-|_|$)/i.test(voice.lang))
-    .sort((a, b) => Number(/^es[-_]MX$/i.test(b.lang)) - Number(/^es[-_]MX$/i.test(a.lang)))[0]
+  const quality = voice => Number(/natural|neural|online|enhanced|premium|mejorada/i.test(voice.name)) * 4 +
+    Number(/^es[-_]MX$/i.test(voice.lang)) * 2 + Number(!!voice.default)
+  return window.speechSynthesis?.getVoices().filter(voice => /^es(?:-|_|$)/i.test(voice.lang))
+    .sort((a, b) => quality(b) - quality(a))[0]
 }
 
-function speechChunk(text, start) {
-  const windowText = text.slice(start, start + 220)
+function speechChunk(text, start, limit = 220) {
+  const windowText = text.slice(start, start + limit)
   const sentence = /[.!?…]+["”»]?(?:\s+|$)|\n{2,}/.exec(windowText)
   if (sentence?.index >= 8) return windowText.slice(0, sentence.index + sentence[0].length)
   if (start + windowText.length >= text.length) return windowText
@@ -481,7 +485,7 @@ function speechChunk(text, start) {
 
 function startNarration() {
   stopSpeech()
-  if (voiceMode === 'system') startSpeech()
+  if (voiceMode === 'system' || (voiceMode === 'auto' && spanishVoice())) startSpeech()
   else startNeural()
 }
 
@@ -490,13 +494,12 @@ async function startNeural() {
   const position = Math.floor(current.position)
   const wordPrefix = /[\p{L}\p{M}\p{N}]+$/u.exec(text.slice(Math.max(0, position - 220), position))
   const insideWord = /^[\p{L}\p{M}\p{N}]/u.test(text.slice(position))
-  const session = { offset: insideWord && wordPrefix ? position - wordPrefix[0].length : position }
+  const session = { offset: insideWord && wordPrefix ? position - wordPrefix[0].length : position, waiting: true }
   neuralSession = session
-  downloadPercent = -1
   speechPlaying = true
   const requestPart = current
-  const generate = offset => {
-    const phrase = speechChunk(text, offset)
+  const generate = (offset, limit = 90) => {
+    const phrase = speechChunk(text, offset, limit)
     const samples = phrase.trim() ? neural.generate(phrase.trim()) : Promise.resolve(null)
     samples.catch(() => {})
     return { phrase, samples }
@@ -504,16 +507,20 @@ async function startNeural() {
   try {
     await neural.unlock()
     if (neuralSession !== session) return
-    let segment = generate(session.offset)
+    let segment = generate(session.offset, 70)
     while (neuralSession === session && session.offset < text.length) {
       const offset = session.offset
       const end = offset + segment.phrase.length
+      session.waiting = true
       playerError('Preparando la narración…')
       updateReader()
       const samples = await segment.samples
       if (neuralSession !== session) return
+      session.waiting = false
       const next = end < text.length ? generate(end) : null
       if (samples) {
+        await neural.unlock()
+        if (neuralSession !== session) return
         playerError()
         await new Promise(resolve => {
           session.release = resolve
@@ -539,10 +546,19 @@ async function startNeural() {
   } catch (error) {
     if (neuralSession !== session || current !== requestPart) return
     console.warn('Lumbre: voz natural', error)
-    stopSpeech()
-    updatePlayer()
-    playerError('La voz natural no está disponible. Reintenta o elige Voz del dispositivo en Lectura.')
+    useAvailableVoice()
   }
+}
+
+function useAvailableVoice() {
+  stopSpeech()
+  if (spanishVoice()) {
+    voiceMode = 'system'
+    $('#voice').value = 'system'
+    startSpeech()
+    playerError('Continuamos con una voz disponible. Puedes volver a elegir Dora en Lectura.')
+  } else playerError('No se pudo preparar la voz natural. Activa una voz en español en tu dispositivo o vuelve a intentarlo.')
+  updatePlayer()
 }
 
 function startSpeech() {
@@ -661,7 +677,7 @@ $('#speed').addEventListener('change', event => {
   speed = Number(event.target.value)
   save('speed', speed)
   audio.playbackRate = speed
-  if (speechPlaying && voiceMode === 'system') startNarration()
+  if (speechPlaying && !neuralSession) startNarration()
   else if (neuralSession) neural.setRate(speed)
 })
 
@@ -802,6 +818,7 @@ document.addEventListener('click', event => {
     case 'clear-search': search.value = ''; renderShelf(); search.focus(); break
     case 'retry': loadCatalog(); break
     case 'install': installApp(); break
+    case 'voice-fallback': useAvailableVoice(); break
     case 'bookmark':
       if (saved.has(book.id)) saved.delete(book.id)
       else saved.add(book.id)

@@ -142,6 +142,7 @@ h1, h2, h3, p { margin: 0; }
 .sleep button { display: block; width: 100%; border: 0; background: transparent; text-align: left; padding: 4px; }
 .sleep button:hover { background: var(--side); }
 #player-error { grid-column: 1/-1; text-align: center; font-size: 12px; color: #ffe0a1; }
+.voice-fallback { grid-column: 1/-1; justify-self: center; padding: 8px 12px; border: 1px solid #ffe0a1; border-radius: 8px; background: transparent; color: #ffe0a1; font: inherit; }
 dialog { width: min(650px,calc(100% - 30px)); max-height: min(82dvh,780px); background: var(--paper); color: var(--ink); border: 1px solid var(--line); border-radius: 14px; padding: 0; box-shadow: 0 13px 32px #15221944; }
 dialog::backdrop { background: #18271ede; }
 .dialog-top { position: sticky; top: 0; z-index: 1; display: flex; justify-content: end; height: 44px; background: var(--paper); padding: 5px 9px 0; }

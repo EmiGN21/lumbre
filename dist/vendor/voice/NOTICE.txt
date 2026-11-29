@@ -4,3 +4,9 @@ The Dora style tensor is from https://huggingface.co/onnx-community/Kokoro-82M-v
 ephone 1.0.2 wraps eSpeak NG and is licensed GPL-3.0-or-later (see EPHONE-LICENSE.txt).
 Unmodified distribution: https://registry.npmjs.org/ephone/-/ephone-1.0.2.tgz
 Corresponding source and WebAssembly build scripts: https://github.com/sjmik/ephone-js/tree/master/emscripten
+
+ONNX Runtime Web binaries are the matching runtime distributed with
+@huggingface/transformers 3.5.1, hosted locally to avoid runtime CDN failures.
+Source: https://github.com/microsoft/onnxruntime
+Distribution: https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.5.1/dist/
+License: MIT (see ORT-LICENSE.txt).
