@@ -18,6 +18,10 @@ La pestaña **Lectura** resalta el fragmento narrado y permite saltar a otro toc
 
 La narración de Dora empieza con un fragmento corto, prepara el siguiente mientras reproduce y reutiliza los últimos doce audios generados durante la sesión. Pausar o saltar descarta el trabajo pendiente sin descargar de nuevo el modelo. Si la preparación del motor se atasca durante 25 segundos, o una generación tarda más de 45 segundos, intenta continuar con una voz en español disponible. **Escuchar ahora con otra voz** permite evitar la espera inicial. Se guarda el punto del audio original o la posición aproximada del texto en cada navegador.
 
+En **Lectura → Descargar audio** puedes elegir una sección o todo el PDF para guardarlo con Dora. La ventana recomienda hacerlo cuando la voz del dispositivo se entiende mal. El porcentaje mide qué parte del texto ya se procesó. **Escuchar parte guardada** reproduce el audio disponible sin volver a sintetizarlo. Cada fragmento se guarda en el navegador, incluso mientras la pestaña está en segundo plano si el sistema la mantiene activa. Si el sistema suspende el navegador o cierras la pestaña, vuelve a abrir Lumbre en el mismo navegador para continuar desde el último fragmento guardado. Una pausa manual se reanuda desde **Descargar audio**.
+
+La opción **Mantener pantalla activa con Lumbre visible** depende del navegador. El audio ocupa unos 173 MB por hora y se puede borrar desde Lectura. Borrar el PDF también elimina su audio.
+
 Para comprobar los tiempos de espera, la cancelación y la reutilización de audio con Node.js 24 o posterior:
 
 ```powershell
@@ -31,3 +35,5 @@ El catálogo incluye la [primera parte de Don Quijote](https://librivox.org/don-
 El motor de voz usa [Kokoro JS 1.2.1](https://github.com/hexgrad/kokoro/tree/main/kokoro.js), los [pesos ONNX de Kokoro](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) y [el código fuente de ephone](https://github.com/sjmik/ephone-js/tree/master/emscripten), distribuido como [ephone 1.0.2](https://www.npmjs.com/package/ephone/v/1.0.2). Sus licencias se incluyen en `dist/vendor/voice`.
 
 La ilustración principal y las tres portadas en `dist/assets` fueron creadas con ImageGen. Cada WebP guarda su prompt en los metadatos de la imagen.
+
+[Ver la demo publicada](https://lumbre-audiolibros.awaketrout65.chatgpt.site/).

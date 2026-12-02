@@ -30,6 +30,7 @@ export class NeuralVoice {
         ])
       } finally { clearTimeout(timeout) }
     }
+    return this.#context
   }
 
   #createWorker() {
@@ -103,6 +104,10 @@ export class NeuralVoice {
       request.reject(new DOMException('Narración cancelada.', 'AbortError'))
     }
     this.#pending.clear()
+  }
+
+  release() {
+    this.#resetWorker(new DOMException('Motor de voz liberado.', 'AbortError'))
   }
 
   play(samples, rate, onEnd) {

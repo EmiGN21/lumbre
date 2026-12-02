@@ -1,4 +1,7 @@
 import { NeuralVoice } from './neural-voice.js'
+import { audioParts, deleteAudio, pdfStorage } from './library-store.js'
+import { AudioPreparation, playSavedAudio } from './prepared-audio.js'
+import { speechChunk } from './speech-chunk.js'
 
 const $ = (selector, parent = document) => parent.querySelector(selector)
 const $$ = (selector, parent = document) => [...parent.querySelectorAll(selector)]
@@ -53,36 +56,13 @@ function save(key, value) {
   }
 }
 
-let db
-function libraryDb() {
-  if (!db) db = new Promise((resolve, reject) => {
-    const request = indexedDB.open('lumbre-biblioteca', 1)
-    request.onupgradeneeded = () => request.result.createObjectStore('pdfs', { keyPath: 'id' })
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  }).catch(error => {
-    db = undefined
-    throw error
-  })
-  return db
-}
-
-async function pdfStorage(mode, operation) {
-  const database = await libraryDb()
-  return new Promise((resolve, reject) => {
-    const transaction = database.transaction('pdfs', mode)
-    const request = operation(transaction.objectStore('pdfs'))
-    transaction.oncomplete = () => resolve(request.result)
-    transaction.onabort = () => reject(transaction.error)
-  })
-}
-
 const audio = $('#audio')
 const dock = $('#dock')
 const seek = $('#seek')
 const search = $('#search')
 const bookDialog = $('#book-dialog')
 const importDialog = $('#import-dialog')
+const downloadDialog = $('#download-dialog')
 const progress = load('progress', {})
 const saved = new Set(load('saved', []))
 let catalog = []
@@ -107,6 +87,24 @@ let readerPart
 let readerLines = []
 let activeLine = -1
 let installPrompt
+let preparedJob = load('prepared-job', null)
+let preparedBook = load('prepared-playback', '')
+let preparedSession
+let wakeLock
+let requestingWakeLock = false
+const preparedParts = new Map()
+const preparedPanel = $('#prepared-panel')
+const prepare = new AudioPreparation((checkpoint, ended, accepted) => {
+  if (checkpoint) recordPreparedPart(checkpoint)
+  if (accepted) save('prepared-job', preparedJob)
+  if (ended && preparedJob?.running) {
+    preparedJob.running = false
+    if (load('prepared-job', null)?.id === preparedJob.id) save('prepared-job', preparedJob)
+    if (prepare.status === 'Preparación terminada.') notify('El audio preparado ya está guardado.')
+  }
+  renderPrepared()
+  if (ended) void updateWakeLock()
+})
 const neural = new NeuralVoice(({ phase, progress }) => {
   if (!neuralSession?.waiting) return
   if (phase === 'download' && Number.isFinite(progress)) {
@@ -229,6 +227,13 @@ function renderShelf() {
   $('#hero-action').textContent = featured && playableProgress(featured) ? 'Continuar escucha' : 'Escuchar ahora'
 }
 
+function unreadPdfNotice(pages) {
+  if (!pages?.length) return ''
+  if (pages.length === 1) return 'No se pudo leer la página ' + pages[0] + '.'
+  const list = pages.slice(0, 8).join(', ')
+  return 'No se pudieron leer las páginas ' + list + (pages.length > 8 ? ' y ' + (pages.length - 8) + ' más.' : '.')
+}
+
 function showDetails(book) {
   if (!book) return
   detailId = book.id
@@ -242,7 +247,8 @@ function showDetails(book) {
     ? '<button class="button outline" data-action="delete-pdf">' + icon('trash') + ' Eliminar PDF</button>'
     : '<button class="button outline" data-action="bookmark" aria-pressed="' + bookmarked + '">' + icon(bookmarked ? 'check' : 'bookmark') + (bookmarked ? ' Guardado' : ' Guardar') + '</button>'
   const source = pdf ? '' : '<a class="source" href="' + book.source + '" target="_blank" rel="noopener">Edición y narradores en LibriVox</a>'
-  const read = pdf ? '<button class="button outline" data-action="read-book" data-book="' + book.id + '">' + icon('text') + ' Leer</button>' : ''
+  const read = pdf ? '<button class="button outline" data-action="read-book" data-book="' + book.id + '">' + icon('text') + ' Leer</button>' +
+    '<button class="button outline" data-action="prepare-open">' + icon('install') + ' Descargar audio</button>' : ''
   const chapters = book.chapters.map((part, i) => {
     const selected = current?.book.id === book.id ? current.chapter === i : state?.chapter === i && !state?.finished
     const extra = !pdf && part.reader ? '<br><small>' + escape(part.reader) + '</small>' : ''
@@ -250,8 +256,9 @@ function showDetails(book) {
     return '<li><button class="chapter" type="button" data-action="chapter" data-chapter="' + i + '"' + (selected ? ' aria-current="true"' : '') +
       '><small>' + String(i + 1).padStart(2, '0') + '</small><span>' + escape(part.title) + extra + '</span><small>' + (pdf ? '≈ ' : '') + duration + '</small></button></li>'
   }).join('')
+  const unread = pdf && book.unreadPages?.length ? '<p class="muted">' + escape(unreadPdfNotice(book.unreadPages)) + '</p>' : ''
   $('#detail-body').innerHTML = '<div class="detail-head">' + art(book) + '<div><h2 id="detail-title">' + escape(book.title) + '</h2><p class="muted">' + escape(meta) +
-    '</p><p>' + escape(description) + '</p><div class="detail-actions"><button class="button primary" data-action="play-book" data-book="' + book.id + '">' + icon('play') + ' ' + resume +
+    '</p><p>' + escape(description) + '</p>' + unread + '<div class="detail-actions"><button class="button primary" data-action="play-book" data-book="' + book.id + '">' + icon('play') + ' ' + resume +
     '</button>' + read + secondary + '</div>' + source + '</div></div><h3 class="chapter-heading">' + (pdf ? 'Secciones' : 'Capítulos') + '</h3><ol class="chapters">' + chapters + '</ol>'
   if (!bookDialog.open) {
     bookDialog.showModal()
@@ -277,6 +284,7 @@ function renderReader() {
   $('#reading-title').textContent = hasText ? current.book.title : 'Lectura'
   $('#reading-meta').textContent = hasText ? part.title : ''
   $('#reading-actions').hidden = !hasText
+  renderPrepared()
   empty.hidden = hasText
   if (!hasText) {
     readerPart = undefined
@@ -399,6 +407,8 @@ function stopSpeech() {
   cancelAnimationFrame(neuralFrame)
   neural.stop()
   neural.cancel()
+  preparedSession?.stop?.()
+  preparedSession = undefined
   speechPlaying = false
   window.speechSynthesis?.cancel()
 }
@@ -419,6 +429,7 @@ function openPart(book, index, position = 0, play = true) {
   const part = book.chapters[index]
   if (!part) return
   current = { book, chapter: index, position: Math.min(speakingLimit(book, part), Math.max(0, position)), ready: false, started: play || !!progress[book.id], finished: false }
+  if (book.type === 'pdf') void refreshPrepared(book)
   playerError()
   if (book.type === 'audio') {
     audio.src = part.url
@@ -474,18 +485,11 @@ function spanishVoice() {
     .sort((a, b) => quality(b) - quality(a))[0]
 }
 
-function speechChunk(text, start, limit = 220) {
-  const windowText = text.slice(start, start + limit)
-  const sentence = /[.!?…]+["”»]?(?:\s+|$)|\n{2,}/.exec(windowText)
-  if (sentence?.index >= 8) return windowText.slice(0, sentence.index + sentence[0].length)
-  if (start + windowText.length >= text.length) return windowText
-  const space = windowText.search(/\s+\S*$/)
-  return windowText.slice(0, space > 0 ? space + 1 : windowText.length)
-}
-
 function startNarration() {
   stopSpeech()
-  if (voiceMode === 'system' || (voiceMode === 'auto' && spanishVoice())) startSpeech()
+  if (preparedBook === current.book.id) void startPreparedPlayback()
+  else if (voiceMode === 'system' || ((voiceMode === 'auto' || prepare.worker) && spanishVoice())) startSpeech()
+  else if (prepare.worker) playerError('Dora está preparando audio. Escucha la parte guardada desde Lectura.')
   else startNeural()
 }
 
@@ -561,6 +565,184 @@ function useAvailableVoice() {
   updatePlayer()
 }
 
+function recordPreparedPart(part) {
+  if (!preparedParts.has(part.bookId)) preparedParts.set(part.bookId, new Map())
+  const chapters = preparedParts.get(part.bookId)
+  if ((chapters.get(part.chapter)?.end ?? 0) <= part.end) chapters.set(part.chapter, part)
+}
+
+async function refreshPrepared(book) {
+  try {
+    for (const part of await audioParts(book.id)) recordPreparedPart(part)
+    renderPrepared()
+  } catch (error) { console.warn('Lumbre: audio guardado', error) }
+}
+
+function preparedPercent(book, first, last) {
+  const parts = preparedParts.get(book.id)
+  let ready = 0
+  let total = 0
+  for (let chapter = first; chapter <= last; chapter++) {
+    const length = book.chapters[chapter].text.length
+    total += length
+    ready += Math.min(length, parts?.get(chapter)?.end ?? 0)
+  }
+  return total ? Math.floor(ready * 100 / total) : 0
+}
+
+function renderPrepared() {
+  const jobBook = preparedJob && findBook(preparedJob.bookId)
+  document.title = prepare.worker && jobBook
+    ? preparedPercent(jobBook, preparedJob.first, preparedJob.last) + ' % · Lumbre'
+    : 'Lumbre — Audiolibros en español'
+  if (!speaking()) { preparedPanel.hidden = true; return }
+
+  const { book, chapter } = current
+  const ready = preparedParts.get(book.id)?.get(chapter)
+  const bookPercent = preparedPercent(book, 0, book.chapters.length - 1)
+  const partPercent = preparedPercent(book, chapter, chapter)
+  const ownJob = preparedJob?.bookId === book.id
+  const running = !!prepare.worker
+  preparedPanel.hidden = !running && !preparedParts.get(book.id)?.size && !(ownJob && prepare.status)
+  $('#prepared-book-progress').value = bookPercent
+  $('#prepared-part-progress').value = partPercent
+  $('#prepared-book-percent').textContent = bookPercent + ' %'
+  $('#prepared-part-percent').textContent = partPercent + ' %'
+  if (running && ownJob) $('#prepared-summary').textContent = 'Preparando audio · ' + bookPercent + ' % del libro'
+  else if (bookPercent || ready?.seconds) $('#prepared-summary').textContent = 'Audio guardado · ' + bookPercent + ' % del libro'
+  else $('#prepared-summary').textContent = 'Audio guardado'
+  const feedback = running && !ownJob && jobBook ? 'Preparando «' + jobBook.title + '».' : ownJob ? prepare.status : ''
+  const duration = ready?.seconds ? formatTime(Math.ceil(ready.seconds)) + ' de audio listo en esta sección.' : ''
+  const message = [feedback, duration].filter(Boolean).join(' ')
+  if ($('#prepared-status').textContent !== message) $('#prepared-status').textContent = message
+
+  const partButton = $('[data-action="prepare-part"]')
+  partButton.disabled = running || partPercent === 100
+  partButton.textContent = partPercent === 100 ? 'Sección lista' : ready?.end ? 'Reanudar sección' : 'Descargar sección'
+  const bookButton = $('[data-action="prepare-book"]')
+  bookButton.hidden = book.chapters.length === 1
+  bookButton.disabled = running || bookPercent === 100
+  bookButton.textContent = bookPercent === 100 ? 'Libro listo' : bookPercent ? 'Reanudar libro completo' : 'Descargar libro completo'
+  $('[data-action="prepare-pause"]').hidden = !running
+  const play = $('[data-action="play-prepared"]')
+  play.hidden = !ready?.seconds
+  play.textContent = partPercent === 100 ? 'Escuchar audio guardado' : 'Escuchar parte guardada'
+  const remove = $('[data-action="delete-prepared"]')
+  remove.hidden = !preparedParts.get(book.id)?.size
+  remove.disabled = running && ownJob
+  $('#prepared-wake-label').hidden = !running || !navigator.wakeLock
+  const savedOption = $('#voice option[value="saved"]')
+  savedOption.hidden = !(ready?.seconds || preparedBook === book.id)
+  $('#voice').value = preparedBook === book.id ? 'saved' : voiceMode
+}
+
+function startPreparation(wholeBook) {
+  if (!speaking() || prepare.worker) return
+  if (downloadDialog.open) downloadDialog.close()
+  const { book, chapter } = current
+  if (neuralSession) halt()
+  neural.release()
+  preparedJob = {
+    id: crypto.randomUUID(),
+    bookId: book.id,
+    first: wholeBook ? 0 : chapter,
+    last: wholeBook ? book.chapters.length - 1 : chapter,
+    running: true,
+  }
+  navigator.storage?.persist?.().catch(() => {})
+  prepare.start(preparedJob)
+  void updateWakeLock()
+}
+
+function pausePreparation(message = 'Preparación en pausa.') {
+  prepare.stop(message, true)
+}
+
+let wakeRequested = false
+async function updateWakeLock() {
+  if (!prepare.worker || document.hidden || !wakeRequested) {
+    const lock = wakeLock
+    wakeLock = undefined
+    if (lock && !lock.released) await lock.release().catch(() => {})
+    return
+  }
+  if (!navigator.wakeLock || requestingWakeLock || (wakeLock && !wakeLock.released)) return
+  requestingWakeLock = true
+  try {
+    wakeLock = await navigator.wakeLock.request('screen')
+    if (!prepare.worker || document.hidden || !wakeRequested) await updateWakeLock()
+  } catch {
+    wakeRequested = false
+    $('#prepared-wake').checked = false
+    notify('El navegador no pudo mantener activa la pantalla.')
+  } finally { requestingWakeLock = false }
+}
+
+function selectPrepared(restartAtStart = false) {
+  if (!speaking()) return
+  const ready = preparedParts.get(current.book.id)?.get(current.chapter)
+  if (!ready?.seconds) return
+  if (restartAtStart && current.position >= ready.end) current.position = 0
+  preparedBook = current.book.id
+  save('prepared-playback', preparedBook)
+  renderPrepared()
+  if (restartAtStart || isPlaying()) start()
+}
+
+async function startPreparedPlayback() {
+  const request = current
+  const session = {}
+  preparedSession = session
+  speechPlaying = true
+  const onError = error => {
+    if (preparedSession !== session) return
+    console.warn('Lumbre: audio guardado', error)
+    stopSpeech()
+    updatePlayer()
+    playerError('No se pudo reproducir el audio guardado. Vuelve a intentarlo.')
+  }
+  try {
+    const context = await neural.unlock()
+    if (preparedSession !== session) return
+    session.stop = playSavedAudio(context, {
+      bookId: request.book.id,
+      chapter: request.chapter,
+      offset: Math.floor(request.position),
+      rate: speed,
+      onPosition(position, checkpoint) {
+        request.position = position
+        updateTimeline()
+        persist(checkpoint)
+      },
+      onEdge(position) {
+        request.position = position
+        if (position >= activePart().text.length) return finishPart()
+        stopSpeech()
+        persist(true)
+        updatePlayer()
+        playerError('Llegaste al final del audio guardado. Puedes seguir cuando haya más audio listo.')
+      },
+      onError,
+    })
+  } catch (error) { onError(error) }
+}
+
+async function clearPrepared(book, removeBook = false) {
+  if (preparedJob?.bookId === book.id) {
+    pausePreparation('')
+    preparedJob = null
+    if (load('prepared-job', null)?.bookId === book.id) save('prepared-job', null)
+  }
+  if (current?.book.id === book.id && preparedSession) halt()
+  await deleteAudio(book.id, removeBook)
+  preparedParts.delete(book.id)
+  if (preparedBook === book.id) {
+    preparedBook = ''
+    save('prepared-playback', preparedBook)
+  }
+  renderPrepared()
+}
+
 function startSpeech() {
   const voice = spanishVoice()
   if (!voice || !window.SpeechSynthesisUtterance) {
@@ -610,6 +792,12 @@ function positionAt(seconds) {
     const wasPlaying = speechPlaying
     const text = activePart().text
     const index = Math.floor(position / duration * text.length)
+    const ready = preparedBook === current.book.id ? preparedParts.get(current.book.id)?.get(current.chapter) : null
+    if (ready && index >= ready.end && ready.end < text.length) {
+      updateTimeline()
+      playerError('Esa parte del audio todavía se está preparando.')
+      return
+    }
     current.position = index > 0 ? text.lastIndexOf(' ', index - 1) + 1 : 0
     if (wasPlaying) startNarration()
   } else {
@@ -624,6 +812,10 @@ function positionAt(seconds) {
 
 function readFrom(offset) {
   if (!speaking() || !Number.isInteger(offset) || offset < 0 || offset >= activePart().text.length) return
+  if (preparedBook === current.book.id && offset >= (preparedParts.get(current.book.id)?.get(current.chapter)?.end ?? 0)) {
+    playerError('Esa parte del audio todavía no está guardada.')
+    return
+  }
   current.position = offset
   current.finished = false
   start()
@@ -682,12 +874,27 @@ $('#speed').addEventListener('change', event => {
 })
 
 $('#voice').addEventListener('change', event => {
+  if (event.target.value === 'saved') return selectPrepared()
   const playing = speechPlaying
+  if (current?.book.id === preparedBook) {
+    preparedBook = ''
+    save('prepared-playback', preparedBook)
+  }
   voiceMode = event.target.value
   save('voice', voiceMode)
   playerError()
   if (playing) startNarration()
   updatePlayer()
+})
+
+$('#prepared-wake').addEventListener('change', event => {
+  wakeRequested = event.target.checked
+  void updateWakeLock()
+})
+document.addEventListener('visibilitychange', () => {
+  prepare.armTimeout()
+  if (!document.hidden && speaking()) void refreshPrepared(current.book)
+  void updateWakeLock()
 })
 
 function setSleep(minutes) {
@@ -773,6 +980,7 @@ async function removePdf(book, button) {
   button.disabled = true
   try {
     await pdfStorage('readwrite', store => store.delete(book.id))
+    await clearPrepared(book, true).catch(error => console.warn('Lumbre: al borrar audio', error))
     if (current?.book.id === book.id) {
       halt()
       current = null
@@ -802,6 +1010,28 @@ document.addEventListener('click', event => {
     case 'details-current': showDetails(current?.book); break
     case 'read-book': openReader(book); break
     case 'read-current': openReader(current?.book); break
+    case 'prepare-open':
+      openReader(book)
+      if (speaking() && !downloadDialog.open) {
+        renderPrepared()
+        downloadDialog.showModal()
+      }
+      break
+    case 'download-audio':
+      if (speaking() && !downloadDialog.open) {
+        renderPrepared()
+        downloadDialog.showModal()
+      }
+      break
+    case 'prepare-part': startPreparation(false); break
+    case 'prepare-book': startPreparation(true); break
+    case 'prepare-pause': pausePreparation(); break
+    case 'play-prepared': selectPrepared(true); break
+    case 'delete-prepared':
+      if (speaking() && window.confirm('¿Borrar el audio guardado de este PDF?')) {
+        clearPrepared(current.book).catch(() => notify('No se pudo borrar el audio guardado.'))
+      }
+      break
     case 'read-from': readFrom(Number(target.dataset.offset)); break
     case 'play-book': playBook(book); break
     case 'chapter': playBook(book, Number(target.dataset.chapter)); break
@@ -903,11 +1133,19 @@ async function loadCatalog() {
 await Promise.all([
   loadCatalog(),
   pdfStorage('readonly', store => store.getAll()).then(books => { pdfs = books; renderShelf() }).catch(() => {
-    notify('El navegador no permitió abrir la biblioteca de PDF.')
+    notify('No se pudo abrir la biblioteca de PDF. Si tienes Lumbre abierto en otra pestaña, ciérrala o recárgala.')
   }),
 ])
 const recent = findBook(load('recent', ''))
 const previous = recent && progress[recent.id]
 if (!current && previous && !previous.finished && recent.chapters[previous.chapter]) {
   openPart(recent, previous.chapter, previous.position, false)
+}
+const pendingBook = preparedJob && findBook(preparedJob.bookId)
+if (!current && pendingBook && location.hash === '#lectura') {
+  openPart(pendingBook, preparedJob.first, 0, false)
+}
+if (preparedJob?.running && pendingBook?.chapters[preparedJob.first] && pendingBook.chapters[preparedJob.last]) {
+  await refreshPrepared(pendingBook)
+  prepare.start(preparedJob)
 }

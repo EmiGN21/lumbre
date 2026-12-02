@@ -55,10 +55,28 @@
         <header class="reader-head">
           <div><h1 id="reading-title" tabindex="-1">Lectura</h1><p id="reading-meta"></p></div>
           <div id="reading-actions" class="reading-actions" hidden>
-            <label class="voice-label"><span class="sr-only">Voz de lectura</span><select id="voice"><option value="auto">Automática · Inicio rápido</option><option value="neural">Dora · Voz natural con descarga</option><option value="system">Voz del dispositivo</option></select></label>
+            <label class="voice-label"><span class="sr-only">Voz de lectura</span><select id="voice"><option value="auto">Automática · Inicio rápido</option><option value="neural">Dora · Voz natural con descarga</option><option value="system">Voz del dispositivo</option><option value="saved" hidden>Audio guardado · Dora</option></select></label>
             <button class="button outline" data-action="details-current"><span data-icon="list"></span>Secciones</button>
+            <button class="button outline" data-action="download-audio"><span data-icon="install"></span>Descargar audio</button>
           </div>
         </header>
+        <section id="prepared-panel" aria-labelledby="prepared-summary" hidden>
+          <h2 id="prepared-summary">Audio guardado</h2>
+          <div class="prepared-body">
+            <div class="prepared-progress">
+              <label>Libro <span id="prepared-book-percent">0 %</span><progress id="prepared-book-progress" max="100" value="0"></progress></label>
+              <label>Sección <span id="prepared-part-percent">0 %</span><progress id="prepared-part-progress" max="100" value="0"></progress></label>
+            </div>
+            <p id="prepared-status" role="status"></p>
+            <div class="detail-actions">
+              <button class="button outline" data-action="prepare-pause" hidden>Pausar preparación</button>
+              <button class="button outline" data-action="play-prepared" hidden>Escuchar parte guardada</button>
+              <button class="button outline" data-action="delete-prepared" hidden>Borrar audio guardado</button>
+            </div>
+            <label class="prepared-wake" id="prepared-wake-label" hidden><input type="checkbox" id="prepared-wake"> Mantener pantalla activa con Lumbre visible</label>
+            <p class="muted prepared-hint">Dora guarda el audio en este navegador, unos 173 MB por hora. Puedes cambiar de pestaña. Si el sistema suspende Lumbre o cierras la pestaña, se reanudará al volver a abrirla.</p>
+          </div>
+        </section>
         <div id="reader-text" tabindex="0" aria-label="Texto de la sección"></div>
         <div id="reader-empty" class="empty"></div>
       </section>
@@ -108,6 +126,17 @@
         <p id="import-status" role="status" hidden></p>
         <button class="button primary" type="submit" id="import-submit"><span data-icon="plus"></span>Agregar a mi biblioteca</button>
       </form>
+    </div>
+  </dialog>
+  <dialog id="download-dialog" aria-labelledby="download-title" aria-describedby="download-recommendation">
+    <div class="dialog-top"><button class="icon-button close" data-action="close" aria-label="Cerrar" data-icon="close"></button></div>
+    <div class="import-body">
+      <h2 id="download-title">Descargar audio</h2>
+      <p id="download-recommendation">Te recomendamos descargar el audio con Dora solo si la voz de tu dispositivo suena robótica o cuesta entenderla.</p>
+      <div class="detail-actions">
+        <button class="button primary" data-action="prepare-part">Descargar sección</button>
+        <button class="button outline" data-action="prepare-book">Descargar libro completo</button>
+      </div>
     </div>
   </dialog>
   <dialog id="install-dialog" aria-labelledby="install-title">
