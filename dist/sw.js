@@ -1,5 +1,5 @@
-const cacheName = 'lumbre-shell-v6'
-const shell = ['./', './index.html', './style.css', './app.js', './neural-voice.js', './voice-worker.js', './library-store.js', './prepared-audio.js', './speech-chunk.js', './catalog.json', './manifest.webmanifest', './assets/app-192.png', './assets/hero.webp', './assets/quijote.webp', './assets/lazarillo.webp', './assets/leyendas.webp']
+const cacheName = 'lumbre-shell-v8'
+const shell = ['./', './index.html', './style.css', './app.js', './neural-voice.js', './voice-worker.js', './library-store.js', './prepared-audio.js', './speech-chunk.js', './epub-import.js', './vendor/fflate.mjs', './vendor/pdf.mjs', './vendor/pdf.worker.mjs', './catalog.json', './manifest.webmanifest', './assets/app-192.png', './assets/hero.webp', './assets/quijote.webp', './assets/lazarillo.webp', './assets/leyendas.webp']
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(cacheName).then(cache => cache.addAll(shell)))
@@ -27,7 +27,9 @@ self.addEventListener('fetch', event => {
   const { request } = event
   const url = new URL(request.url)
   if (request.method === 'GET' && url.origin === self.location.origin &&
-      (request.mode === 'navigate' || url.pathname === new URL('./voice-worker.js', self.location).pathname)) {
+      (request.mode === 'navigate' || url.pathname === new URL('./voice-worker.js', self.location).pathname ||
+       url.pathname === new URL('./vendor/ocr/worker.min.js', self.location).pathname ||
+       url.pathname === new URL('./vendor/pdf.worker.mjs', self.location).pathname)) {
     event.respondWith(fetch(request).then(isolated).catch(async () => {
       const cache = await caches.open(cacheName)
       const cached = await cache.match(request) ?? (request.mode === 'navigate' ? await cache.match('./') : undefined)

@@ -10,7 +10,11 @@ python -m http.server 8773 --bind 127.0.0.1 --directory dist
 
 Abre http://127.0.0.1:8773. Para alojarlo, publica el contenido de `dist/` en un servidor estático con HTTPS.
 
-**Importar PDF** guarda el texto extraído en la biblioteca del navegador. Usa los marcadores del PDF si hay varios destinos de página distintos o divide por páginas. Los escaneos necesitan una capa de texto (OCR).
+**Importar PDF** guarda el texto extraído en la biblioteca del navegador y aprovecha los marcadores cuando están disponibles.
+
+**Importar archivo** acepta PDF, EPUB y audio MP3, M4A, MP4, AAC, WAV u OGG que el navegador pueda reproducir. Los archivos se guardan en ese navegador. Lumbre extrae la primera página como miniatura para los PDF y busca la portada y el índice de los EPUB. Los PDF sin marcadores usan encabezados de capítulo reconocibles o grupos de hasta diez páginas. Los libros importados antes de esta mejora pueden volver a importarse para obtener portada y secciones nuevas.
+
+Si un PDF procede de un escáner, activa **Reconocer texto de páginas escaneadas** al importarlo. El reconocimiento se ejecuta en el dispositivo, necesita descargar los datos del idioma español la primera vez y puede tardar bastante en documentos largos. La calidad depende de la legibilidad del escaneo.
 
 La pestaña **Lectura** resalta el fragmento narrado y permite saltar a otro tocándolo. El modo predeterminado **Automática · Inicio rápido** elige una voz en español del navegador y da prioridad a voces naturales, neuronales o mejoradas. Empieza sin descargar Dora si hay una voz disponible. Algunas voces del navegador necesitan conexión; su calidad y disponibilidad dependen del dispositivo.
 
@@ -34,6 +38,6 @@ El catálogo incluye la [primera parte de Don Quijote](https://librivox.org/don-
 
 El motor de voz usa [Kokoro JS 1.2.1](https://github.com/hexgrad/kokoro/tree/main/kokoro.js), los [pesos ONNX de Kokoro](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) y [el código fuente de ephone](https://github.com/sjmik/ephone-js/tree/master/emscripten), distribuido como [ephone 1.0.2](https://www.npmjs.com/package/ephone/v/1.0.2). Sus licencias se incluyen en `dist/vendor/voice`.
 
-La ilustración principal y las tres portadas en `dist/assets` fueron creadas con ImageGen. Cada WebP guarda su prompt en los metadatos de la imagen.
+El importador de EPUB utiliza [fflate 0.8.3](https://github.com/101arrowz/fflate). Para el OCR utiliza [Tesseract.js 6.0.1](https://github.com/naptha/tesseract.js) y Tesseract.js Core 6.0.0. Las licencias están en `dist/vendor`.
 
-[Ver la demo publicada](https://lumbre-audiolibros.awaketrout65.chatgpt.site/).
+La ilustración principal y las tres portadas en `dist/assets` fueron creadas con ImageGen. Cada WebP guarda su prompt en los metadatos de la imagen.

@@ -79,8 +79,9 @@ let toastTimer
 let utterance
 let speechPlaying = false
 let selectedFile
+let localAudioUrl
 let voiceMode = load('voice', 'auto')
-if (!['auto', 'system', 'neural'].includes(voiceMode)) voiceMode = 'auto'
+if (!['auto', 'system', 'system-en', 'neural'].includes(voiceMode)) voiceMode = 'auto'
 let neuralSession
 let neuralFrame
 let readerPart
@@ -147,13 +148,14 @@ function readingLength(seconds) {
 }
 
 function findBook(id) { return [...catalog, ...pdfs].find(book => book.id === id) }
-function theme(book) { return book.type === 'pdf' ? 'pdf' : book.id }
+function theme(book) { return book.type === 'pdf' || book.imported ? 'pdf' : book.id }
 function playableProgress(book) { return progress[book.id] && !progress[book.id].finished }
 function playLabel(book) { return playableProgress(book) ? 'Continuar' : 'Escuchar' }
 
 function art(book) {
-  const symbol = book.type === 'pdf' ? icon('file') : ''
-  return '<span class="art ' + theme(book) + '" aria-hidden="true">' + symbol + '<span class="art-title">' + escape(book.title) + '</span></span>'
+  const cover = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(book.cover || '') ? book.cover : ''
+  const symbol = cover ? '<img class="book-cover" src="' + cover + '" alt="">' : book.type === 'pdf' || book.imported ? icon('file') : ''
+  return '<span class="art ' + theme(book) + (cover ? ' has-cover' : '') + '" aria-hidden="true">' + symbol + (cover ? '' : '<span class="art-title">' + escape(book.title) + '</span>') + '</span>'
 }
 
 function overall(book) {
@@ -169,7 +171,7 @@ function overall(book) {
 
 function bookCard(book) {
   const percent = overall(book)
-  const meta = book.type === 'pdf' ? 'PDF · ' + book.chapters.length + ' secciones' : book.author + ' · ' + readingLength(book.duration)
+  const meta = book.type === 'pdf' ? (book.format || 'PDF') + ' · ' + book.chapters.length + ' secciones' : book.imported ? 'Audio · ' + readingLength(book.duration) : book.author + ' · ' + readingLength(book.duration)
   return '<article class="book"><button class="book-link" data-action="details" data-book="' + book.id + '">' + art(book) +
     '<span class="book-name">' + escape(book.title) + '</span><span class="book-meta">' + escape(meta) + '</span></button>' +
     '<button class="card-play" data-action="play-book" data-book="' + book.id + '" aria-label="' + escape(playLabel(book) + ' ' + book.title) + '">' + icon('play') + '</button>' +
@@ -220,7 +222,7 @@ function renderShelf() {
   if (entries.length) list.innerHTML = entries.map(bookCard).join('')
   else if (loading) list.innerHTML = '<p class="muted">Cargando audiolibros…</p>'
   else if (query) list.innerHTML = '<div class="empty"><h3>Sin resultados</h3><p>Prueba con otro título, autor o género.</p><button class="button outline" data-action="clear-search">Borrar búsqueda</button></div>'
-  else if (library) list.innerHTML = '<div class="empty"><h3>Tu biblioteca está vacía</h3><p>Importa un PDF o empieza a escuchar un libro del catálogo.</p><button class="button primary" data-action="import">' + icon('plus') + ' Importar PDF</button></div>'
+  else if (library) list.innerHTML = '<div class="empty"><h3>Tu biblioteca está vacía</h3><p>Importa un libro o audio, o empieza a escuchar el catálogo.</p><button class="button primary" data-action="import">' + icon('plus') + ' Importar archivo</button></div>'
   else if (catalogError) list.innerHTML = '<div class="empty"><h3>El catálogo no cargó</h3><p>Vuelve a intentarlo en unos segundos.</p><button class="button outline" data-action="retry">Reintentar</button></div>'
   const featured = findBook('quijote')
   $('[data-book="quijote"][data-action="play-book"]', $('#home')).disabled = !featured
@@ -240,13 +242,14 @@ function showDetails(book) {
   const state = progress[book.id]
   const bookmarked = saved.has(book.id)
   const pdf = book.type === 'pdf'
+  const localAudio = book.type === 'audio' && book.imported
   const resume = playableProgress(book) ? 'Continuar' : 'Escuchar'
-  const meta = pdf ? 'PDF · Lectura en voz alta' : [book.author, book.tag, readingLength(book.duration)].filter(Boolean).join(' · ')
-  const description = pdf ? 'Sigue el texto en la pestaña Lectura o escúchalo en español.' : book.description
-  const secondary = pdf
-    ? '<button class="button outline" data-action="delete-pdf">' + icon('trash') + ' Eliminar PDF</button>'
+  const meta = pdf ? (book.format || 'PDF') + ' · Lectura en voz alta' : localAudio ? 'Audio importado · ' + readingLength(book.duration) : [book.author, book.tag, readingLength(book.duration)].filter(Boolean).join(' · ')
+  const description = pdf ? 'Sigue el texto en la pestaña Lectura o escúchalo en español.' : localAudio ? 'Escucha tu archivo de audio.' : book.description
+  const secondary = pdf || localAudio
+    ? '<button class="button outline" data-action="delete-pdf">' + icon('trash') + ' Eliminar archivo</button>'
     : '<button class="button outline" data-action="bookmark" aria-pressed="' + bookmarked + '">' + icon(bookmarked ? 'check' : 'bookmark') + (bookmarked ? ' Guardado' : ' Guardar') + '</button>'
-  const source = pdf ? '' : '<a class="source" href="' + book.source + '" target="_blank" rel="noopener">Edición y narradores en LibriVox</a>'
+  const source = pdf || localAudio ? '' : '<a class="source" href="' + book.source + '" target="_blank" rel="noopener">Edición y narradores en LibriVox</a>'
   const read = pdf ? '<button class="button outline" data-action="read-book" data-book="' + book.id + '">' + icon('text') + ' Leer</button>' +
     '<button class="button outline" data-action="prepare-open">' + icon('install') + ' Descargar audio</button>' : ''
   const chapters = book.chapters.map((part, i) => {
@@ -388,6 +391,7 @@ function updatePlayer() {
   $('#now-title').textContent = current.book.title
   $('#now-chapter').textContent = part.title
   $('#dock-art').className = 'mini-art ' + theme(current.book)
+  $('#dock-art').style.backgroundImage = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/.test(current.book.cover || '') ? 'url("' + current.book.cover + '")' : ''
   dock.hidden = false
   updateTimeline()
 }
@@ -426,12 +430,17 @@ function halt() {
 
 function openPart(book, index, position = 0, play = true) {
   halt()
+  if (localAudioUrl) { URL.revokeObjectURL(localAudioUrl); localAudioUrl = undefined }
   const part = book.chapters[index]
   if (!part) return
   current = { book, chapter: index, position: Math.min(speakingLimit(book, part), Math.max(0, position)), ready: false, started: play || !!progress[book.id], finished: false }
   if (book.type === 'pdf') void refreshPrepared(book)
   playerError()
   if (book.type === 'audio') {
+    if (book.imported && book.file) {
+      localAudioUrl = URL.createObjectURL(book.file)
+      part.url = localAudioUrl
+    }
     audio.src = part.url
     audio.playbackRate = speed
   }
@@ -478,17 +487,17 @@ function start() {
   updatePlayer()
 }
 
-function spanishVoice() {
+function spanishVoice(language = 'es') {
   const quality = voice => Number(/natural|neural|online|enhanced|premium|mejorada/i.test(voice.name)) * 4 +
-    Number(/^es[-_]MX$/i.test(voice.lang)) * 2 + Number(!!voice.default)
-  return window.speechSynthesis?.getVoices().filter(voice => /^es(?:-|_|$)/i.test(voice.lang))
+    Number(language === 'es' && /^es[-_]MX$/i.test(voice.lang)) * 2 + Number(!!voice.default)
+  return window.speechSynthesis?.getVoices().filter(voice => new RegExp('^' + language + '(?:-|_|$)', 'i').test(voice.lang))
     .sort((a, b) => quality(b) - quality(a))[0]
 }
 
 function startNarration() {
   stopSpeech()
   if (preparedBook === current.book.id) void startPreparedPlayback()
-  else if (voiceMode === 'system' || ((voiceMode === 'auto' || prepare.worker) && spanishVoice())) startSpeech()
+  else if (voiceMode === 'system' || voiceMode === 'system-en' || ((voiceMode === 'auto' || prepare.worker) && spanishVoice())) startSpeech()
   else if (prepare.worker) playerError('Dora está preparando audio. Escucha la parte guardada desde Lectura.')
   else startNeural()
 }
@@ -744,9 +753,9 @@ async function clearPrepared(book, removeBook = false) {
 }
 
 function startSpeech() {
-  const voice = spanishVoice()
+  const voice = spanishVoice(voiceMode === 'system-en' ? 'en' : 'es')
   if (!voice || !window.SpeechSynthesisUtterance) {
-    playerError('Activa una voz de español en los ajustes del dispositivo y vuelve a pulsar Reproducir.')
+    playerError('Activa una voz de ' + (voiceMode === 'system-en' ? 'inglés' : 'español') + ' en los ajustes del dispositivo y vuelve a pulsar Reproducir.')
     return
   }
   speechPlaying = true
@@ -919,10 +928,35 @@ function importFeedback(message, error = false) {
   status.toggleAttribute('data-error', error)
 }
 
+function audioDuration(file) {
+  return new Promise((resolve, reject) => {
+    const media = document.createElement('audio')
+    const url = URL.createObjectURL(file)
+    const timer = setTimeout(() => finish(new Error('El navegador tardó demasiado en leer el audio.')), 20_000)
+    function finish(error) {
+      clearTimeout(timer)
+      media.removeAttribute('src')
+      media.load()
+      URL.revokeObjectURL(url)
+      if (error) reject(error)
+      else resolve(duration)
+    }
+    let duration
+    media.onloadedmetadata = () => {
+      duration = media.duration
+      if (!Number.isFinite(duration) || duration <= 0) return finish(new Error('El audio no tiene una duración válida.'))
+      finish()
+    }
+    media.onerror = () => finish(new Error('El navegador no puede reproducir este formato de audio.'))
+    media.preload = 'metadata'
+    media.src = url
+  })
+}
+
 function chooseFile(file) {
   selectedFile = file
-  $('#file-label').textContent = file?.name ?? 'Seleccionar un PDF'
-  $('#pdf-title').value = file?.name.replace(/\.pdf$/i, '').slice(0, 120) ?? ''
+  $('#file-label').textContent = file?.name ?? 'Seleccionar un archivo'
+  $('#pdf-title').value = file?.name.replace(/\.(pdf|epub|mp3|m4a|m4b|mp4|aac|wav|ogg|opus|flac)$/i, '').slice(0, 120) ?? ''
   importFeedback('')
 }
 
@@ -944,18 +978,29 @@ dropzone.addEventListener('drop', event => {
 
 $('#import-form').addEventListener('submit', async event => {
   event.preventDefault()
-  if (!selectedFile || !/\.pdf$/i.test(selectedFile.name)) return importFeedback('Elige un archivo .pdf.', true)
-  if (selectedFile.size > 40 * 1024 * 1024) return importFeedback('El PDF pesa más de 40 MB. Divídelo en archivos más pequeños.', true)
+  if (!selectedFile || !/\.(pdf|epub|mp3|m4a|m4b|mp4|aac|wav|ogg|opus|flac)$/i.test(selectedFile.name)) return importFeedback('Elige un PDF, EPUB o archivo de audio compatible.', true)
+  const audioFile = /\.(mp3|m4a|m4b|mp4|aac|wav|ogg|opus|flac)$/i.test(selectedFile.name)
+  const limit = audioFile ? 250 : 40
+  if (selectedFile.size > limit * 1024 * 1024) return importFeedback('El archivo supera el límite de ' + limit + ' MB.', true)
   const submit = $('#import-submit')
   submit.disabled = true
   $('#file').disabled = true
   $('#pdf-title').readOnly = true
   importFeedback('Abriendo el documento…')
   try {
-    const { extractPdf } = await import('./pdf-import.js')
-    const chapters = await extractPdf(selectedFile, (page, total) => importFeedback('Leyendo página ' + page + ' de ' + total + '…'))
-    const title = $('#pdf-title').value.trim() || selectedFile.name.replace(/\.pdf$/i, '').slice(0, 120) || 'Documento PDF'
-    const book = { id: 'pdf-' + crypto.randomUUID(), title, author: '', type: 'pdf', genre: 'PDF', chapters, duration: chapters.reduce((sum, chapter) => sum + chapter.duration, 0) }
+    const format = selectedFile.name.split('.').pop().toLowerCase()
+    const title = $('#pdf-title').value.trim() || selectedFile.name.replace(/\.[^.]+$/, '').slice(0, 120) || 'Archivo importado'
+    let book
+    if (audioFile) {
+      const duration = await audioDuration(selectedFile)
+      book = { id: 'audio-' + crypto.randomUUID(), title, author: '', type: 'audio', imported: true, genre: 'Audio', file: selectedFile, chapters: [{ title: 'Audio completo', duration }], duration }
+    } else {
+      const content = format === 'epub'
+        ? await (await import('./epub-import.js')).extractEpub(selectedFile)
+        : await (await import('./pdf-import.js')).extractPdf(selectedFile, (page, total, phase) => importFeedback((phase === 'ocr' ? 'Reconociendo texto de la página ' : 'Leyendo página ') + page + ' de ' + total + '…'), { ocr: $('#import-ocr').checked })
+      const { chapters, cover } = content
+      book = { id: 'pdf-' + crypto.randomUUID(), title, author: '', type: 'pdf', format: format.toUpperCase(), genre: format.toUpperCase(), cover, chapters, duration: chapters.reduce((sum, chapter) => sum + chapter.duration, 0) }
+    }
     await pdfStorage('readwrite', store => store.add(book))
     pdfs.push(book)
     $('#import-form').reset()
@@ -965,7 +1010,7 @@ $('#import-form').addEventListener('submit', async event => {
     location.hash = 'biblioteca'
     renderShelf()
     showDetails(book)
-    notify('PDF agregado a tu biblioteca.')
+    notify('Archivo agregado a tu biblioteca.')
   } catch (error) {
     importFeedback(error instanceof Error && error.message ? error.message : 'No se pudo importar el PDF. Comprueba el archivo y el espacio del navegador.', true)
   } finally {
@@ -980,7 +1025,7 @@ async function removePdf(book, button) {
   button.disabled = true
   try {
     await pdfStorage('readwrite', store => store.delete(book.id))
-    await clearPrepared(book, true).catch(error => console.warn('Lumbre: al borrar audio', error))
+    if (book.type === 'pdf') await clearPrepared(book, true).catch(error => console.warn('Lumbre: al borrar audio', error))
     if (current?.book.id === book.id) {
       halt()
       current = null
@@ -992,7 +1037,7 @@ async function removePdf(book, button) {
     save('progress', progress)
     bookDialog.close()
     renderShelf()
-    notify('PDF eliminado.')
+    notify('Archivo eliminado.')
   } catch {
     notify('No se pudo eliminar el PDF. Vuelve a intentarlo.')
     button.disabled = false
